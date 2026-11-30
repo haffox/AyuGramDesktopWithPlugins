@@ -43,6 +43,12 @@ Push-Location $root
 try {
     # Dependencies use Ninja: a VS-only instance selector must not leak into them.
     Remove-Item Env:CMAKE_GENERATOR_INSTANCE -ErrorAction SilentlyContinue
+    # A restored dependency checkpoint can carry jom's cache key with the binary
+    # missing; prepare then skips it and the OpenSSL stage cannot find jom.
+    $jomDir = Join-Path $root 'ThirdParty\jom'
+    if ((Test-Path $jomDir) -and !(Test-Path (Join-Path $jomDir 'jom.exe'))) {
+        Remove-Item -Recurse -Force $jomDir
+    }
     Run-Step 'prepare' { & (Join-Path $repo 'Telegram/build/prepare/win.bat') qt6 silent }
     # Run CMake directly. The upstream Python wrapper concatenates a shell command;
     # a VSINSTALLDIR ending in backslash can consume subsequent quoted arguments.
@@ -70,7 +76,8 @@ try {
         "-DPython3_ROOT_DIR=$sdk",
         "-DPython3_EXECUTABLE=$sdk/python.exe",
         "-DAYU_PYTHON_RUNTIME_DIR=$runtime",
-        '-DCMAKE_CXX_FLAGS=/FS',
+        # Keep the MSVC defaults (notably /GR, which the codebase needs) and add /FS for parallel compilers.
+        '-DCMAKE_CXX_FLAGS=/DWIN32 /D_WINDOWS /W3 /GR /EHsc /FS',
         '-DCMAKE_SYSTEM_VERSION=10.0.26100.0',
         '-DDESKTOP_APP_DISABLE_AUTOUPDATE=ON'
     )
@@ -79,7 +86,17 @@ try {
     if (!(Test-Path (Join-Path $out 'Telegram.sln'))) {
         throw 'Configuration returned success but the Visual Studio solution was not generated'
     }
-    Run-Step 'compile' { cmake --build $out --config Release --target Telegram --parallel 4 }
+    # common_options adds /MP without a count, so CL_MPCount caps concurrent
+    # cl.exe processes: 16 GB runners ran out of heap with four of them.
+    $env:CL_MPCount = '2'
+    try {
+        Run-Step 'compile' { cmake --build $out --config Release --target Telegram --parallel 1 }
+    } catch {
+        # MSBuild resumes incrementally, so a retry only rebuilds what failed.
+        Write-Host 'Compile failed; retrying with one compiler process'
+        $env:CL_MPCount = '1'
+        Run-Step 'compile-retry' { cmake --build $out --config Release --target Telegram --parallel 1 }
+    }
     $release = Join-Path $out 'Release'
     $stage = Join-Path $root 'package/Veyra'
     if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }

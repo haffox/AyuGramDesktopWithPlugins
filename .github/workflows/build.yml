@@ -22,7 +22,7 @@ jobs:
       # replace both with your own Telegram application credentials in repository vars.
       TDESKTOP_API_ID: ${{ vars.TDESKTOP_API_ID || '2040' }}
       TDESKTOP_API_HASH: ${{ vars.TDESKTOP_API_HASH || 'b18441a1ff607e10a989891a5462e627' }}
-      CMAKE_BUILD_PARALLEL_LEVEL: '4'
+      CMAKE_BUILD_PARALLEL_LEVEL: '1'
     steps:
       - uses: actions/checkout@v4
         with:
