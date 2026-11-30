@@ -49,7 +49,27 @@ try {
     if ((Test-Path $jomDir) -and !(Test-Path (Join-Path $jomDir 'jom.exe'))) {
         Remove-Item -Recurse -Force $jomDir
     }
+    # prepare.py unpacks jom through Expand-Archive, which loads a PowerShell 7
+    # module into Windows PowerShell and fails silently; keep an explicit copy.
+    $ownJomDir = Join-Path $root 'build-tools\jom'
+    $ownJom = Join-Path $ownJomDir 'jom.exe'
+    if (!(Test-Path $ownJom)) {
+        $jomZip = Join-Path $env:TEMP 'jom-1.1.3.zip'
+        Invoke-WebRequest 'https://download.qt.io/official_releases/jom/jom_1_1_3.zip' -OutFile $jomZip
+        New-Item -ItemType Directory -Force $ownJomDir | Out-Null
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        [System.IO.Compression.ZipFile]::ExtractToDirectory($jomZip, $ownJomDir)
+        if (!(Test-Path $ownJom)) { throw "jom extraction produced no jom.exe in $ownJomDir" }
+    }
+    $env:PATH = "$ownJomDir;$env:PATH"
     Run-Step 'prepare' { & (Join-Path $repo 'Telegram/build/prepare/win.bat') qt6 silent }
+    $jomCommand = Get-Command jom -ErrorAction SilentlyContinue
+    if (!$jomCommand) {
+        Get-ChildItem (Join-Path $root 'ThirdParty\jom') -ErrorAction SilentlyContinue |
+            ForEach-Object { Write-Host "ThirdParty\jom contains: $($_.Name)" }
+        throw 'jom is not available after dependency preparation'
+    }
+    Write-Host "jom resolved to: $($jomCommand.Source)"
     # Run CMake directly. The upstream Python wrapper concatenates a shell command;
     # a VSINSTALLDIR ending in backslash can consume subsequent quoted arguments.
     # Always supply separate, explicit source/build paths and an argument array.
